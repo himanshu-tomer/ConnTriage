@@ -6,14 +6,14 @@ from src.process_info import get_process_name
 from src.report import save_report
 from src.virustotal import check_ip, get_verdict
 
-DELAY = 16  # free API: 4 requests/min
+DELAY = 16  # free API tier allows 4 requests per minute
 
 
 def main():
     conns = get_public_connections()
     ips = get_unique_ips(conns)
 
-    # IP -> programs aur ports
+    # Map each remote IP to the processes and ports that use it
     ip_procs, ip_ports = {}, {}
     for c in conns:
         name = get_process_name(c["pid"])
@@ -32,7 +32,7 @@ def main():
 
         if result is None:
             if api_calls > 0:
-                time.sleep(DELAY)
+                time.sleep(DELAY)  # respect the API rate limit
             result = check_ip(ip)
             save_cache(ip, result)
             api_calls += 1
@@ -52,10 +52,13 @@ def main():
         rows.append({**result, "verdict": verdict, "processes": procs,
                      "ports": ports, "source": source})
 
-    # Summary
-    bad = [r for r in rows if r["verdict"] in ("MALICIOUS", "SUSPICIOUS")]
-    print(f"\n[+] API calls: {api_calls}, cache se: {len(ips) - api_calls}")
-    print(f"[+] Malicious/Suspicious IPs: {len(bad)}")
+    flagged = [r for r in rows if r["verdict"] in ("MALICIOUS", "SUSPICIOUS")]
+    low_risk = [r for r in rows if r["verdict"] == "LOW RISK"]
+
+    print(f"\n[+] API calls made    : {api_calls}")
+    print(f"[+] Served from cache : {len(ips) - api_calls}")
+    print(f"[+] Malicious/Suspicious: {len(flagged)}")
+    print(f"[+] Low risk          : {len(low_risk)}")
 
     filename = save_report(rows)
     print(f"[+] Report saved: {filename}")

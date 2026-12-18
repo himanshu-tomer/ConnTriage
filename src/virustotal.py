@@ -1,4 +1,6 @@
 import os
+import time
+
 import requests
 from dotenv import load_dotenv
 
@@ -6,16 +8,21 @@ load_dotenv()
 
 API_KEY = os.getenv("VT_API_KEY")
 VT_URL = "https://www.virustotal.com/api/v3/ip_addresses/"
-
+MALICIOUS_THRESHOLD = 3  # detections needed for MALICIOUS (tunable heuristic)
 
 def check_ip(ip):
-    """VirusTotal se ek IP ki reputation laata hai"""
+    """Fetch the reputation of a single IP from the VirusTotal API."""
     headers = {"x-apikey": API_KEY}
 
-    try:
-        r = requests.get(VT_URL + ip, headers=headers, timeout=15)
-    except requests.RequestException as e:
-        return {"ip": ip, "error": str(e)}
+    r = None
+    for attempt in range(2):  #one retry on transient network errors
+        try:
+            r = requests.get(VT_URL + ip, headers=headers, timeout=(5, 15))
+            break
+        except requests.RequestException as e:
+            if attempt == 1:
+                return {"ip": ip, "error": f"Network error ({type(e).__name__})"}
+            time.sleep(2)
 
     if r.status_code != 200:
         return {"ip": ip, "error": f"HTTP {r.status_code}"}
@@ -28,21 +35,25 @@ def check_ip(ip):
         "malicious": stats.get("malicious", 0),
         "suspicious": stats.get("suspicious", 0),
         "harmless": stats.get("harmless", 0),
+        "undetected": stats.get("undetected", 0),
         "country": attr.get("country", "N/A"),
         "owner": attr.get("as_owner", "N/A"),
     }
 
+
 def get_verdict(result):
-    """VirusTotal result se verdict nikalta hai"""
+    """Derive a verdict from the engine vote counts."""
     if "error" in result:
         return "ERROR"
 
-    total =result["malicious"] + result["suspicious"] + result["harmless"]
+    total = result["malicious"] + result["suspicious"] + result["harmless"]
     if total == 0:
-        return "UNKNOWN"     #VT ke paas is IP ka data hi nahi
+        return "UNKNOWN"  # no engine rated this IP as malicious, suspicious or harmless
 
-    if result["malicious"] >= 3:
+    if result["malicious"] >= MALICIOUS_THRESHOLD:
         return "MALICIOUS"
-    if result["malicious"] >= 1 or result["suspicious"] >= 1:
+    if result["suspicious"] >= 1:
         return "SUSPICIOUS"
+    if result["malicious"] >= 1:
+        return "LOW RISK"  # isolated detection, often a false positive
     return "CLEAN"
