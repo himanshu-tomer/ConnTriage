@@ -32,13 +32,33 @@ CARD_INFO = {
     "undetected": ("Undetected", "Engines that checked but gave no opinion"),
 }
 
+# One-tap examples, so the app is usable on a phone without typing
+EXAMPLE_IPS = [
+    ("Google DNS", "8.8.8.8"),
+    ("Cloudflare DNS", "1.1.1.1"),
+    ("Previously flagged IP", "103.158.138.179"),
+]
+
+# Sample input only. Verdicts always come from live VirusTotal lookups.
+SAMPLE_NETSTAT = """  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1360
+  TCP    192.168.1.5:50123      8.8.8.8:443            ESTABLISHED     4321
+  TCP    192.168.1.5:50124      1.1.1.1:443            ESTABLISHED     4321
+  TCP    192.168.1.5:50130      103.158.138.179:443    ESTABLISHED     5120
+  TCP    192.168.1.5:50140      192.168.1.1:80         ESTABLISHED     4321
+"""
+
 st.set_page_config(page_title="ConnTriage | Threat Analyzer", page_icon="🛡️",
                    layout="wide")
 
-# Keep the content in a readable column so nobody needs to zoom the browser
+# Readable column on desktop, tighter padding on phones
 st.markdown(
-    "<style>.block-container{max-width:1100px;padding-top:2rem;"
-    "padding-bottom:1rem}</style>",
+    "<style>"
+    ".block-container{max-width:1100px;padding-top:2rem;padding-bottom:1rem}"
+    "@media (max-width:640px){"
+    ".block-container{padding:1rem 0.8rem}"
+    "h1{font-size:1.8rem !important}}"
+    "</style>",
     unsafe_allow_html=True,
 )
 
@@ -47,6 +67,17 @@ st.markdown(
 def get_limiter():
     """One limiter shared by all visitors (protects the API key quota)."""
     return RateLimiter(max_calls=4, period_seconds=60)
+
+
+def use_example(ip):
+    """Button callback: fill the IP box and trigger the analysis."""
+    st.session_state["ip_input"] = ip
+    st.session_state["auto_run"] = True
+
+
+def load_sample():
+    """Button callback: fill the paste box with sample netstat output."""
+    st.session_state["paste_input"] = SAMPLE_NETSTAT
 
 
 def style_verdict(value):
@@ -153,7 +184,7 @@ def verdict_reason(verdict, result):
 
 
 def render_flagged_engines(result):
-    """Table of the vendors whose engines flagged this IP."""
+    """Table of the engines that flagged this IP."""
     flagged = result.get("flagged_by", [])
     if not flagged:
         return
@@ -174,9 +205,21 @@ def render_lookup():
     # Input and button share one row; pressing Enter also submits
     with st.form("lookup_form", border=False):
         c_in, c_btn = st.columns([5, 1], vertical_alignment="bottom")
-        ip = c_in.text_input("Enter an IP address", placeholder="e.g. 8.8.8.8")
+        ip = c_in.text_input("Enter an IP address", placeholder="e.g. 8.8.8.8",
+                             key="ip_input")
         submitted = c_btn.form_submit_button("Analyze", type="primary",
                                              use_container_width=True)
+
+    st.caption("Or tap an example (live VirusTotal lookup):")
+    ex_cols = st.columns(len(EXAMPLE_IPS))
+    for col, (label, example_ip) in zip(ex_cols, EXAMPLE_IPS):
+        col.button(label, key=f"ex_{example_ip}", help=example_ip,
+                   on_click=use_example, args=(example_ip,),
+                   use_container_width=True)
+
+    if st.session_state.pop("auto_run", False):
+        submitted = True
+        ip = st.session_state.get("ip_input", ip)
 
     if not submitted:
         return
@@ -405,12 +448,15 @@ def analyze_pasted(raw):
 def render_paste():
     st.write("Run `netstat -ano` in Command Prompt on your own Windows machine, "
              "copy the output and paste it below. ConnTriage extracts the public "
-             "remote IPs and checks their reputation.")
+             "remote IPs and checks their reputation. On a phone, tap the "
+             "sample button instead.")
     st.caption("Pasted text is processed in memory and is not stored. "
                "Process names are not available in this mode, because process "
                "IDs belong to your machine.")
 
-    raw = st.text_area("netstat -ano output", height=220,
+    st.button("Load sample netstat output", on_click=load_sample)
+
+    raw = st.text_area("netstat -ano output", height=220, key="paste_input",
                        placeholder="  Proto  Local Address  Foreign Address  State  PID")
 
     if st.button("Analyze output", type="primary"):
@@ -459,15 +505,16 @@ def render_about():
 
     st.markdown("#### How to read a result")
     st.markdown(
-        "VirusTotal asks dozens of independent security engines about an IP. "
-        "Each engine votes on its own:\n\n"
+        "VirusTotal asks dozens of independent engines about an IP. The "
+        "engines include antivirus vendors and threat-intelligence feeds, "
+        "and each one votes on its own:\n\n"
         "- **Malicious:** engines that say the IP is dangerous\n"
         "- **Suspicious:** engines that are unsure but see warning signs\n"
         "- **Harmless:** engines that checked it and found it safe\n"
         "- **Undetected:** engines that checked but gave no opinion\n\n"
         "The verdict is not provided by VirusTotal. ConnTriage derives it "
         "from these vote counts using the rules below. The IP Lookup view "
-        "also lists which vendors flagged the IP."
+        "also lists which engines flagged the IP and the label each one gave."
     )
 
     st.markdown("#### Verdict rules (checked in this order)")
