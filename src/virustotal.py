@@ -10,12 +10,13 @@ API_KEY = os.getenv("VT_API_KEY")
 VT_URL = "https://www.virustotal.com/api/v3/ip_addresses/"
 MALICIOUS_THRESHOLD = 3  # detections needed for MALICIOUS (tunable heuristic)
 
+
 def check_ip(ip):
     """Fetch the reputation of a single IP from the VirusTotal API."""
     headers = {"x-apikey": API_KEY}
 
     r = None
-    for attempt in range(2):  #one retry on transient network errors
+    for attempt in range(2):  # one retry on transient network errors
         try:
             r = requests.get(VT_URL + ip, headers=headers, timeout=(5, 15))
             break
@@ -30,6 +31,21 @@ def check_ip(ip):
     attr = r.json()["data"]["attributes"]
     stats = attr["last_analysis_stats"]
 
+    # Names of the engines that flagged this IP (malicious first, then suspicious)
+    engine_results = attr.get("last_analysis_results", {})
+    flagged_by = sorted(
+        (
+            {
+                "engine": name,
+                "category": info.get("category"),
+                "label": info.get("result") or "",
+            }
+            for name, info in engine_results.items()
+            if info.get("category") in ("malicious", "suspicious")
+        ),
+        key=lambda e: (e["category"] != "malicious", e["engine"].lower()),
+    )
+
     return {
         "ip": ip,
         "malicious": stats.get("malicious", 0),
@@ -38,6 +54,7 @@ def check_ip(ip):
         "undetected": stats.get("undetected", 0),
         "country": attr.get("country", "N/A"),
         "owner": attr.get("as_owner", "N/A"),
+        "flagged_by": flagged_by,
     }
 
 

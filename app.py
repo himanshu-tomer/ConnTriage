@@ -4,12 +4,6 @@ import time
 
 import pandas as pd
 import streamlit as st
-try:
-    for _key in ("VT_API_KEY", "CONNTRIAGE_MODE"):
-        if not os.getenv(_key) and _key in st.secrets:
-            os.environ[_key] = str(st.secrets[_key])
-except Exception:
-    pass
 
 from src.cache import get_cached, save_cache
 from src.connections import (get_public_connections, get_unique_ips,
@@ -158,6 +152,24 @@ def verdict_reason(verdict, result):
             "or suspicious.")
 
 
+def render_flagged_engines(result):
+    """Table of the vendors whose engines flagged this IP."""
+    flagged = result.get("flagged_by", [])
+    if not flagged:
+        return
+
+    st.markdown(f"**Engines that flagged this IP ({len(flagged)})**")
+    df = pd.DataFrame(flagged).rename(columns={
+        "engine": "Vendor / engine",
+        "category": "Vote",
+        "label": "Detection label",
+    })
+    df["Vote"] = df["Vote"].str.title()
+    st.dataframe(df, hide_index=True)
+    st.caption("Vendor names and labels are reported by VirusTotal and reflect "
+               "each vendor's own opinion, not confirmed fact.")
+
+
 def render_lookup():
     # Input and button share one row; pressing Enter also submits
     with st.form("lookup_form", border=False):
@@ -184,6 +196,8 @@ def render_lookup():
 
     result = get_cached(ip)
     source = "Local cache"
+    if result is not None and "error" not in result and "flagged_by" not in result:
+        result = None  # old cache entry without engine names: fetch it again
 
     if result is None:
         if not get_limiter().allow():
@@ -225,6 +239,7 @@ def render_lookup():
     render_breakdown_bar(result)
     st.caption("🟥 Malicious  ·  🟧 Suspicious  ·  🟩 Harmless  ·  ⬜ Undetected")
     st.caption(verdict_reason(verdict, result))
+    render_flagged_engines(result)
 
     c1, c2 = st.columns([4, 1], vertical_alignment="center")
     c1.markdown(f"**Country:** {result['country']}  ·  "
@@ -451,7 +466,8 @@ def render_about():
         "- **Harmless:** engines that checked it and found it safe\n"
         "- **Undetected:** engines that checked but gave no opinion\n\n"
         "The verdict is not provided by VirusTotal. ConnTriage derives it "
-        "from these vote counts using the rules below."
+        "from these vote counts using the rules below. The IP Lookup view "
+        "also lists which vendors flagged the IP."
     )
 
     st.markdown("#### Verdict rules (checked in this order)")
