@@ -24,7 +24,10 @@ def get_cached(ip):
     conn.close()
 
     if row and time.time() - row[1] < TTL:
-        return json.loads(row[0])
+        data = json.loads(row[0])
+        # Purane cache entries me engine ke naam nahi hain, unhe miss maano
+        if "malicious_engines" in data:
+            return data
     return None
 
 
